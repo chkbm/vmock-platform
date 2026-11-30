@@ -27,6 +27,7 @@ st.markdown("""
     .interview-card { padding: 16px; border-radius: 8px; margin-bottom: 14px; border: 1px solid #dadce0; background-color: #ffffff; color: #1f1f1f; }
     .kw-match { display: inline-block; background-color: #e6f4ea; color: #137333; border: 1px solid #137333; padding: 4px 10px; border-radius: 16px; margin: 3px; font-size: 0.88em; font-weight: 600; }
     .kw-miss { display: inline-block; background-color: #fce8e6; color: #c5221f; border: 1px solid #c5221f; padding: 4px 10px; border-radius: 16px; margin: 3px; font-size: 0.88em; font-weight: 600; }
+    .doc-preview-box { background-color: #ffffff; color: #1f1f1f; padding: 20px; border-radius: 8px; border: 1px solid #dadce0; max-height: 750px; overflow-y: auto; font-family: 'Georgia', serif; line-height: 1.5; white-space: pre-wrap; font-size: 0.92em; }
     </style>
 """, unsafe_allow_html=True)
 
@@ -257,7 +258,7 @@ def delete_user_admin(target_user_id):
     conn.close()
 
 class VMockGeminiEngine:
-    def __init__(self, api_key="", model_name="gemini-2.5-flash"):
+    def __init__(self, api_key="", model_name="gemini-3.8-flash"):
         self.api_key = api_key.strip()
         self.model_name = model_name
         self.action_verbs = {
@@ -301,13 +302,16 @@ class VMockGeminiEngine:
 
     def parse_pdf(self, uploaded_file):
         text_pages = []
+        layout_pages = []
         with pdfplumber.open(uploaded_file) as pdf:
             page_count = len(pdf.pages)
-            for page in pdf.pages:
+            for idx, page in enumerate(pdf.pages, 1):
                 txt = page.extract_text(layout=False)
                 if txt:
                     text_pages.append(txt)
-        return "\n".join(text_pages), page_count
+                l_txt = page.extract_text(layout=True) or txt or ""
+                layout_pages.append(f"--- PAGE {idx} ---\n{l_txt}")
+        return "\n".join(text_pages), "\n\n".join(layout_pages), page_count
 
     def extract_bullets_smart(self, lines):
         symbol_bullets = [l for l in lines if l.startswith(('•', '-', '▪', '*', '➢', '–', '—', '●', '○'))]
@@ -486,7 +490,7 @@ class VMockGeminiEngine:
                 return json.loads(raw[start:end])
             return [{"original": "Parsing Note", "status": "Yellow", "feedback": "Model returned plain text.", "rewrite": raw[:300]}]
         except Exception as e:
-            return [{"original": "API Configuration Notice", "status": "Red", "feedback": str(e), "rewrite": "Enter a free Gemini API key in the sidebar (or Streamlit Secrets)."}]
+            return [{"original": "API Configuration Notice", "status": "Red", "feedback": str(e), "rewrite": "Verify your Gemini API key or switch the Gemini Model dropdown in the sidebar."}]
 
     def generate_interview_questions(self, resume_text, target_role, job_description):
         prompt = f"""
@@ -512,7 +516,7 @@ class VMockGeminiEngine:
                 return json.loads(raw[start:end])
             return []
         except Exception as e:
-            return [{"category": "API Error", "question": "Could not reach Google Gemini.", "why_asked": str(e), "star_guide": "Add your free Gemini API key in the sidebar."}]
+            return [{"category": "API Error", "question": "Could not reach Google Gemini.", "why_asked": str(e), "star_guide": "Verify your Gemini API key or switch the Gemini Model dropdown in the sidebar."}]
 
     def evaluate_mock_answer(self, question, candidate_answer):
         prompt = f"""
@@ -592,10 +596,22 @@ def render_gauge(score, height=230):
     fig.update_layout(height=height, margin=dict(l=20, r=20, t=20, b=10))
     return fig
 
-def display_pdf(file_bytes):
-    base64_pdf = base64.b64encode(file_bytes).decode('utf-8')
-    pdf_display = f'<iframe src="data:application/pdf;base64,{base64_pdf}" width="100%" height="750" type="application/pdf"></iframe>'
-    st.markdown(pdf_display, unsafe_allow_html=True)
+def display_resume_preview(file_bytes, layout_text, filename):
+    view_mode = st.radio(
+        "Preview Mode",
+        ["📝 Formatted Text View (Works in All Browsers)", "📄 Native PDF Viewer (Requires Browser PDF Support)"],
+        horizontal=True,
+        label_visibility="collapsed"
+    )
+    if "Formatted Text" in view_mode:
+        escaped_text = layout_text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        st.markdown(f'<div class="doc-preview-box">{escaped_text}</div>', unsafe_allow_html=True)
+    else:
+        st.caption("ℹ️ Note: Brave Shields or strict privacy blockers block embedded `data:application/pdf` frames. Use the Formatted Text View above or download the PDF below.")
+        base64_pdf = base64.b64encode(file_bytes).decode('utf-8')
+        pdf_display = f'<iframe src="data:application/pdf;base64,{base64_pdf}" width="100%" height="700" type="application/pdf"></iframe>'
+        st.markdown(pdf_display, unsafe_allow_html=True)
+        st.download_button("⬇️ Open / Download Original PDF", data=file_bytes, file_name=filename, mime="application/pdf")
 
 def build_pillars_section(col_pillars, scores, page_count):
     with col_pillars:
@@ -631,7 +647,7 @@ if st.session_state.current_user is None:
 # --- AUTHENTICATION GATE ---
 if st.session_state.current_user is None:
     st.title("🎯 VMock Career Acceleration Platform")
-    st.caption("Powered by Google Gemini 2.5 Flash • Resume Benchmarking • ATS Alignment • AI Interview Prep")
+    st.caption("Powered by Google Gemini 3.8 Flash • Resume Benchmarking • ATS Alignment • AI Interview Prep")
     
     auth_col1, auth_col2 = st.columns([1.2, 1])
     with auth_col1:
@@ -695,7 +711,7 @@ else:
             
         st.divider()
         st.header("✨ Google Gemini AI")
-        model_choice = st.selectbox("Gemini Model", ["gemini-2.5-flash", "gemini-2.5-flash-lite"])
+        model_choice = st.selectbox("Gemini Model", ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-2.5-pro"])
         
         default_key = get_secret("GEMINI_API_KEY")
         if default_key:
@@ -722,6 +738,7 @@ else:
     nav_resume, nav_ats, nav_interview, nav_history = tabs[0], tabs[1], tabs[2], tabs[3]
 
     raw_text = ""
+    layout_text = ""
     page_count = 0
     scores = None
     pdf_bytes = None
@@ -729,7 +746,7 @@ else:
 
     if uploaded_pdf is not None:
         pdf_bytes = uploaded_pdf.getvalue()
-        raw_text, page_count = engine.parse_pdf(uploaded_pdf)
+        raw_text, layout_text, page_count = engine.parse_pdf(uploaded_pdf)
         if raw_text.strip():
             scores = engine.score_resume(raw_text, page_count)
             upload_key = f"saved_{user['id']}_{uploaded_pdf.name}_{scores['total']}"
@@ -776,7 +793,7 @@ else:
 
             with left_pane:
                 st.subheader("📄 Resume Document")
-                display_pdf(pdf_bytes)
+                display_resume_preview(pdf_bytes, layout_text, uploaded_pdf.name)
 
             with right_pane:
                 st.subheader(f"🔍 Bullet-Level Smart Feedback ({len(scores['bullets'])} lines)")
